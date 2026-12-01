@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+<header class="top">
+  <div class="brand"><span class="dot" aria-hidden="true"></span><div><h1>TOKEN RADAR</h1><p>Pre-token protocols, ranked by implied value</p></div></div>
+  <div class="stats" id="stats" aria-live="polite"></div>
+</header>
+<nav class="tabs" aria-label="Views">
+  <button type="button" data-view="board" class="active">Board</button>
+  <button type="button" data-view="live">Live tokens</button>
+  <button type="button" data-view="method">Model &amp; method</button>
+</nav>
+<section class="controls" id="controls" aria-label="Filters">
+  <label>Search <input id="q" type="search" placeholder="name or slug…" autocomplete="off"></label>
+  <label>Category <select id="cat"><option value="">All categories</option></select></label>
+  <label>Chain <select id="chain"><option value="">All chains</option></select></label>
+  <label>Min TVL <select id="minTvl">
+    <option value="0">Any TVL</option><option value="50000000">$50M+</option>
+    <option value="100000000">$100M+</option><option value="500000000">$500M+</option>
+    <option value="1000000000">$1B+</option></select></label>
+  <label class="check"><input id="wl" type="checkbox"> Watchlist only</label>
+  <label>Sort <select id="sort">
+    <option value="implied">Implied value ↓</option><option value="tvl">TVL ↓</option>
+    <option value="growth">7-day change ↓</option><option value="age">Age ↓</option>
+    <option value="name">Name A–Z</option></select></label>
+  <span class="count" id="count"></span>
+</section>
+<main id="board" tabindex="-1"></main>
+<section id="detail" aria-live="polite"></section>
+<section id="method" hidden>
+  <h2>Model radar-2 — how the implied value is built</h2>
+  <p>Every row is scored by the same function, from the snapshot's own figures only. No protocol
+  name is ever special-cased.</p>
+  <ol class="formula">
+    <li><b>Comparable multiple.</b> The median market-cap / TVL ratio of the live-token protocols
+    in the same category, when that category has at least 3 of them; otherwise the global median
+    across all live-token protocols. Clamped to 0.05 – 1.50.</li>
+    <li><b>Base.</b> TVL × comparable multiple.</li>
+    <li><b>Growth.</b> 1 + (7-day TVL change, clamped to −60% … +120%) / 100 × 0.5.</li>
+    <li><b>Maturity.</b> 0.6 + min(age in days, 1095) / 1095 × 0.4. A protocol with no listing date
+    is scored at 365 days.</li>
+    <li><b>Breadth.</b> 1 + min(chains − 1, 5) × 0.02 — at most 1.10 for running on many chains.</li>
+    <li><b>Implied value.</b> base × growth × maturity × breadth, rounded to whole dollars.</li>
+  </ol>
+  <h2>What counts as pre-token</h2>
+  <p>A protocol is ranked only when DefiLlama records no token for it — no market cap, no
+  CoinGecko id, no symbol — and it is not a wrapped, staked or bridged product of a token that
+  already trades: its category is not Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking,
+  Restaked BTC or CEX, its name carries no whole word <i>wrapped</i>, <i>staked</i> or
+  <i>staking</i>, it does not begin with an exchange's name, and it does not end in a version
+  marker such as V2 or 3.0. The snapshot names no parent protocol, so a child of another protocol
+  can only be caught by those signs. Say a protocol <i>records</i> no token, never that it has
+  none: its DefiLlama record may simply not carry one.</p>
+  <h2>What the implied value is not</h2>
+  <p>It is the model's claim of what a token would be worth if the protocol's record stayed as it
+  is. It does not predict whether or when a token is issued, and it is not investment advice.
+  Farm plans are generic playbooks derived from the protocol's category, chains, TVL and age;
+  check the protocol's own pages before moving funds, and never pay to claim anything.</p>
+  <h2>Source</h2>
+  <p id="source"></p>
+</section>
+<footer><p>Token Radar · model radar-2 · static page, no network · snapshot sealed 2026-11-14</p></footer>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
