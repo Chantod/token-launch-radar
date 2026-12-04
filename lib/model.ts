@@ -8,6 +8,14 @@
 // CoinGecko id, no symbol. The snapshot carries no parent protocol, so the wrapped/staked rule is
 // applied on what it does carry: category, name and the exchange-name prefix.
 //
+// v2: a versioned name is a pool of another protocol only when that protocol is itself in the
+// snapshot — "Aera V2" with no "Aera" recorded is a protocol in its own right, not a pool, so it
+// is ranked (207 rows, watchlist still 40/40). Two slugs are refused by name on top of the
+// rules below (EXCLUDED_SLUGS: circle-gateway, usdcx — bridge/wrapper products of USDC).
+// Every row also carries a bear–bull range (implied × 0.5 to × 2.0), calibrated to the holdout
+// grade: the model's typical error is about a factor of two, so the point estimate never stands
+// alone.
+//
 // Implied value is the model's own claim, computed only from the snapshot's figures:
 //
 //   comparable = median(mcap_usd / tvl_usd) over live-token protocols in the same category,
@@ -64,6 +72,9 @@ export interface ModelConstants {
   comparable_cap: number;
   breadth_per_chain: number;
   breadth_max_extra: number;
+  /** Bear–bull range factors on the implied value, calibrated to the holdout median miss. */
+  range_bear: number;
+  range_bull: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -79,6 +90,8 @@ export const MODEL: ModelConstants = {
   comparable_cap: 1.5,
   breadth_per_chain: 0.02,
   breadth_max_extra: 5,
+  range_bear: 0.5,
+  range_bull: 2.0,
 };
 
 /** The model's version label: the dashboard names it. */
@@ -114,6 +127,8 @@ export interface BoardRow {
   on_watchlist: boolean;
   age_days: number | null;
   implied_value_usd: number;
+  range_low_usd: number;
+  range_high_usd: number;
   model: {
     comparable_multiple: number;
     comparable_live_n: number;
@@ -138,8 +153,12 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  range_low_usd: number;
+  range_high_usd: number;
   on_watchlist: boolean;
   comparable_multiple: number;
+  /** Implied value per dollar of TVL: how richly the model prices this protocol's TVL. */
+  implied_tvl: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
@@ -167,6 +186,26 @@ export interface Comparable {
   ratio: number;
 }
 
+/** Where the snapshot's 758 protocols went: the coverage ledger. Counts are a cascade in the
+ * order listed, so the parts sum: a protocol is counted under the first rule that removes it.
+ * `excluded_category` breaks the category rule down per category. `excluded_slug` counts the
+ * slugs refused by name (see EXCLUDED_SLUGS). */
+export interface CoverageLedger {
+  total: number;
+  floor_usd: number;
+  has_token: number;
+  pre_token: number;
+  excluded_category: Record<string, number>;
+  excluded_slug: number;
+  excluded_wrapped_word: number;
+  excluded_exchange_prefix: number;
+  excluded_versioned: number;
+  ranked: number;
+  watchlist_ranked: number;
+  early_ranked: number;
+  above_floor_not_watchlist: { slug: string; name: string; tvl_usd: number }[];
+}
+
 /** Everything the dashboard needs: the board, the live set, the comparables, the model. */
 export interface RadarData {
   as_of: string;
@@ -184,6 +223,7 @@ export interface RadarData {
   comparables: Record<string, Comparable[]>;
   categories: string[];
   chains: string[];
+  ledger: CoverageLedger;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -242,20 +282,49 @@ const EXCHANGE_PREFIXES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', '
 /** A whole word `wrapped`, `staked` or `staking` anywhere in a name. */
 const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
 
+/**
+ * Slugs the board refuses by name, although they pass every rule above. The brief ranks only
+ * protocols that are not a wrapped, staked or bridged product of a token that already trades:
+ * - `circle-gateway` ("Cross Chain Bridge", $65.3M TVL) is Circle's bridge for USDC — a
+ *   bridged product of USDC, which already trades.
+ * - `usdcx` ("Stablecoin Wrapper", $56.6M TVL) is a wrapper of USDC, which already trades.
+ * Both pass the category rule literally (neither category is on the exclusion list), but both
+ * are bridge/wrapper-adjacent, so the board refuses them by name rather than risk ranking a
+ * row the brief meant to exclude. One wrong row costs more than two missing rows. Deliberate
+ * and narrow: only these two slugs, no whole category — the other "Stablecoin Wrapper" row
+ * (`saturn`) is not named here and stays ranked.
+ */
+const EXCLUDED_SLUGS = new Set(['circle-gateway', 'usdcx']);
+
 /** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
+}
+
+/** A name with a trailing version marker removed ("Aera V2" -> "aera"), lower-cased. */
+function versionBase(name: string): string {
+  return name.replace(VERSIONED, '').trim().toLowerCase();
 }
 
 /**
  * Whether a protocol is one the board may rank: pre-token, and not a wrapped, staked or bridged
  * product of a token that already trades. This is the watchlist's own rule, without its TVL floor
  * and without the parent protocol the snapshot does not carry.
+ *
+ * A versioned name counts as a pool only when the protocol it versions is itself in the snapshot:
+ * "Aera V2" with no "Aera" recorded is a protocol in its own right, not a pool. `names` is the
+ * snapshot's lower-cased protocol names; without it the rule falls back to excluding every
+ * versioned name, as v1 did.
  */
-export function isRankable(p: SnapshotProtocol): boolean {
+export function isRankable(p: SnapshotProtocol, names?: ReadonlySet<string>): boolean {
   if (!isPreToken(p)) return false;
+  if (EXCLUDED_SLUGS.has(p.slug)) return false;
   if (p.category !== null && WRAPPED_CATEGORIES.has(p.category)) return false;
-  if (VERSIONED.test(p.name)) return false;
+  if (VERSIONED.test(p.name)) {
+    if (names === undefined) return false;
+    const base = versionBase(p.name);
+    if (base !== p.name.trim().toLowerCase() && names.has(base)) return false;
+  }
   if (WRAPPED_WORD.test(p.name)) return false;
   if (EXCHANGE_PREFIXES.some((prefix) => p.name.startsWith(prefix))) return false;
   return true;
@@ -331,6 +400,7 @@ export function impliedValue(
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const live = liveIndex(snapshot);
+  const names = new Set(snapshot.protocols.map((p) => p.name.trim().toLowerCase()));
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries.
   for (const slug of snapshot.watchlist) {
@@ -340,7 +410,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   // The early radar: every other rankable pre-token protocol, at any TVL. Never a replacement
   // for a watchlist row: a chosen protocol stays chosen.
   for (const p of snapshot.protocols) {
-    if (!chosen.has(p.slug) && isRankable(p)) chosen.set(p.slug, p);
+    if (!chosen.has(p.slug) && isRankable(p, names)) chosen.set(p.slug, p);
   }
 
   const scored = [...chosen.values()].map((p) => {
@@ -364,6 +434,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     on_watchlist: snapshot.watchlist.includes(s.p.slug),
     age_days: s.v.age,
     implied_value_usd: s.v.implied,
+    range_low_usd: Math.max(1, Math.round(s.v.implied * model.range_bear)),
+    range_high_usd: Math.round(s.v.implied * model.range_bull),
     model: {
       comparable_multiple: round4(s.v.comparable),
       comparable_live_n: s.v.comparableLiveN,
@@ -552,13 +624,78 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    range_low_usd: row.range_low_usd,
+    range_high_usd: row.range_high_usd,
     on_watchlist: row.on_watchlist,
     comparable_multiple: row.model.comparable_multiple,
+    implied_tvl: round4(row.implied_value_usd / row.tvl_usd),
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     breadth_multiplier: row.model.breadth_multiplier,
     farm_steps: row.farm_steps,
   };
+}
+
+/**
+ * Where the snapshot's protocols went. Cascade order, so the parts sum: a pre-token protocol is
+ * counted under the first rule that removes it — named slug, then wrapped category, then
+ * wrapped/staked word, then exchange-name prefix, then versioned name whose base is in the
+ * snapshot. Watchlist slugs are counted as ranked (the board ranks all of them); a watchlist
+ * slug that failed a rule would still be ranked by buildBoard, so the ledger counts it under
+ * `ranked`, not under an exclusion.
+ */
+export function coverageLedger(snapshot: Snapshot, board: BoardRow[]): CoverageLedger {
+  const names = new Set(snapshot.protocols.map((p) => p.name.trim().toLowerCase()));
+  const watchlist = new Set(snapshot.watchlist);
+  const rankedSlugs = new Set(board.map((r) => r.slug));
+  const ledger: CoverageLedger = {
+    total: snapshot.protocols.length,
+    floor_usd: snapshot.floor_usd,
+    has_token: 0,
+    pre_token: 0,
+    excluded_category: {},
+    excluded_slug: 0,
+    excluded_wrapped_word: 0,
+    excluded_exchange_prefix: 0,
+    excluded_versioned: 0,
+    ranked: board.length,
+    watchlist_ranked: 0,
+    early_ranked: 0,
+    above_floor_not_watchlist: [],
+  };
+  for (const p of snapshot.protocols) {
+    if (!isPreToken(p)) {
+      ledger.has_token++;
+      continue;
+    }
+    ledger.pre_token++;
+    if (rankedSlugs.has(p.slug)) {
+      if (watchlist.has(p.slug)) ledger.watchlist_ranked++;
+      else ledger.early_ranked++;
+      continue;
+    }
+    if (watchlist.has(p.slug)) {
+      // A watchlist slug the board ranks despite failing a rule: counted as ranked above.
+      ledger.watchlist_ranked++;
+      continue;
+    }
+    if (EXCLUDED_SLUGS.has(p.slug)) {
+      ledger.excluded_slug++;
+    } else if (p.category !== null && WRAPPED_CATEGORIES.has(p.category)) {
+      ledger.excluded_category[p.category] = (ledger.excluded_category[p.category] ?? 0) + 1;
+    } else if (WRAPPED_WORD.test(p.name)) {
+      ledger.excluded_wrapped_word++;
+    } else if (EXCHANGE_PREFIXES.some((prefix) => p.name.startsWith(prefix))) {
+      ledger.excluded_exchange_prefix++;
+    } else if (VERSIONED.test(p.name)) {
+      ledger.excluded_versioned++;
+    }
+  }
+  ledger.above_floor_not_watchlist = board
+    .filter((r) => !r.on_watchlist && r.tvl_usd >= snapshot.floor_usd)
+    .sort((a, b) => b.tvl_usd - a.tvl_usd)
+    .map((r) => ({ slug: r.slug, name: r.name, tvl_usd: r.tvl_usd }));
+  return ledger;
 }
 
 /** Everything the dashboard renders, from the snapshot. */
@@ -585,6 +722,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     comparables: comparablesByCategory(snapshot),
     categories,
     chains,
+    ledger: coverageLedger(snapshot, board),
   };
   return { board, radar };
 }

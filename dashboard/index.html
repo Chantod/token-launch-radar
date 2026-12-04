@@ -26,9 +26,16 @@
     <option value="100000000">$100M+</option><option value="500000000">$500M+</option>
     <option value="1000000000">$1B+</option></select></label>
   <label class="check"><input id="wl" type="checkbox"> Watchlist only</label>
+  <label>Deposit <select id="dep">
+    <option value="100">$100</option><option value="250" selected>$250</option>
+    <option value="1000">$1,000</option></select></label>
+  <label>Verdict <select id="verdict">
+    <option value="">All verdicts</option><option value="FARM">FARM</option>
+    <option value="THIN">THIN</option><option value="SKIP">SKIP</option></select></label>
   <label>Sort <select id="sort">
     <option value="implied">Implied value ↓</option><option value="tvl">TVL ↓</option>
     <option value="growth">7-day change ↓</option><option value="age">Age ↓</option>
+    <option value="multiple">Multiple ↓</option><option value="impliedTvl">Imp / TVL ↓</option>
     <option value="name">Name A–Z</option></select></label>
   <span class="count" id="count"></span>
 </section>
@@ -48,16 +55,42 @@
     is scored at 365 days.</li>
     <li><b>Breadth.</b> 1 + min(chains − 1, 5) × 0.02 — at most 1.10 for running on many chains.</li>
     <li><b>Implied value.</b> base × growth × maturity × breadth, rounded to whole dollars.</li>
+    <li><b>Bear–bull range.</b> implied × 0.5 to × 2.0. The holdout grade (below) puts the typical
+    error at about a factor of two, so the range — not the point — is what to read.</li>
   </ol>
+  <h2>Farm verdict</h2>
+  <p>Each row carries a verdict for the deposit you pick ($100 / $250 / $1,000): expected share =
+  implied value × deposit / TVL (your pro-rata share if the launch value were split by TVL),
+  minus about $20 of gas to run the six-step farm plan. <b>FARM</b> clears at least $100 after
+  gas; <b>THIN</b> clears something; <b>SKIP</b> loses money on gas. A first-order estimate, not
+  a promise — and it moves with the deposit, so try all three sizes before deciding.</p>
+  <h2>Holdout grade</h2>
+  <p>The model was tested, not just stated. The 128 live-token protocols were split in half by
+  slug hash; the category multiples were refit on one half and used to price the other half.
+  Median miss: <b>93%</b> for the category model vs <b>90%</b> for a flat global multiple
+  (A→B: 96% vs 92%; B→A: 91% vs 88%). The category model is about as accurate as a flat multiple
+  on this test — which is exactly why every implied value carries a bear–bull range instead of
+  standing as a point forecast. No change was made to the model from this test; it is evidence,
+  not tuning. The recipe, so the grade reproduces exactly: split by md5(slug), first hex nibble
+  &lt; 8 (63 protocols) vs ≥ 8 (65); the category model prices each test protocol with the full
+  implied-value formula (refit comparable, then growth, maturity and breadth multipliers), while
+  the flat baseline is plain TVL × the training half's global median, with no multipliers; miss
+  is |predicted − actual| / actual per protocol. The headline 93% vs 90% is the mean of the two
+  directional median misses (95.58% and 91.25% vs 91.69% and 88.06%); the pooled median over all
+  128 misses is 92% vs 89%.</p>
+  <h2>Coverage ledger — where the 758 protocols went</h2>
+  <div id="ledger"></div>
   <h2>What counts as pre-token</h2>
   <p>A protocol is ranked only when DefiLlama records no token for it — no market cap, no
   CoinGecko id, no symbol — and it is not a wrapped, staked or bridged product of a token that
   already trades: its category is not Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking,
   Restaked BTC or CEX, its name carries no whole word <i>wrapped</i>, <i>staked</i> or
-  <i>staking</i>, it does not begin with an exchange's name, and it does not end in a version
-  marker such as V2 or 3.0. The snapshot names no parent protocol, so a child of another protocol
-  can only be caught by those signs. Say a protocol <i>records</i> no token, never that it has
-  none: its DefiLlama record may simply not carry one.</p>
+  <i>staking</i>, and it does not begin with an exchange's name. A name ending in a version
+  marker such as V2 or 3.0 counts as a pool of another protocol only when that protocol is itself
+  in the snapshot — "Aera V2" with no "Aera" recorded is a protocol in its own right, so it is
+  ranked. The snapshot names no parent protocol, so a child of another protocol can only be
+  caught by those signs. Say a protocol <i>records</i> no token, never that it has none: its
+  DefiLlama record may simply not carry one.</p>
   <h2>What the implied value is not</h2>
   <p>It is the model's claim of what a token would be worth if the protocol's record stayed as it
   is. It does not predict whether or when a token is issued, and it is not investment advice.
